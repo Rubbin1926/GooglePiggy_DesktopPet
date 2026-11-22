@@ -62,8 +62,12 @@ Windows 平台补丁版本 `v0.5.9-windows`，构建 `20261103.3-edge-startup-re
 
 Windows 平台补丁版本 `v0.5.10-windows`，构建 `20261112.1-event-discovery-release`。后台通过 Windows 文件变更通知发现新任务记录，保留启动恢复、读失败重试和定期补查。对应 macOS 正式版本为 0.5.7。
 
+## Windows 0.5.11 任务通知
+
+正式标签 `v0.5.11-windows`，构建 `20261118.2-completed-family-candidate`。同步 macOS 0.5.8 的任务标题对齐和单条右键已读。修复父任务结束且已读后，条目被中断子任务保留的问题。
+
 # 本 Fork 的 Linux 发布
 
 Linux 使用独立的 `v版本-linux` 标签与 `GooglePiggy-版本-linux-x86_64.tar.gz` 包，更新源为本 Fork。
-当前 `v0.5.9-linux` 为预发布，支持 Ubuntu 22.04 / 24.04 LTS Desktop 的 GNOME Xorg 会话。自动更新仅识别正式 Linux 发布。
+当前 `v0.5.9-linux` 为预发布，支持 Ubuntu 22.04 / 24.04 LTS Desktop 的 GNOME Xorg 会话。手动检查更新涵盖预发布，并核对同版本的安装包。
 Windows / macOS 的既有发布工作流已排除 Linux 标签。

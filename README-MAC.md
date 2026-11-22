@@ -1,6 +1,6 @@
 # GooglePiggy Desktop Pet for macOS
 
-这是 GooglePiggy 猪猪桌宠的原生 macOS 版。当前发布版本为 `0.5.7`。它会陪你
+这是 GooglePiggy 猪猪桌宠的原生 macOS 版。当前发布版本为 `0.5.8`。它会陪你
 观察 Codex 的工作状态，也会在空闲时悄悄躲到屏幕边缘：
 
 - 呼吸待机、点击躺平、拖动左拱；
@@ -14,6 +14,12 @@
 - 便携应用包，运行时不需要 Python、PowerShell 或 Homebrew。
 
 自 `v0.4.0` 起支持：新增多任务状态展示、看书与整理文件动画、随机睡眠和偷吃胡萝卜；切换任务时保留各自的动画进度。Windows 版本不受本次更新影响。
+
+## v0.5.8 更新
+
+- 对齐任务标题和未读蓝点，长标题用省略号显示。
+- 右键蓝点或标题可收起本轮完成提醒。已读状态会跨重启保存，同一聊天完成下一轮时会再提醒。
+- [发布说明](RELEASE-NOTES-v0.5.8-macos.md)。
 
 ## v0.5.7 更新
 
@@ -74,7 +80,7 @@ swiftc -framework AppKit macos/Sources/GooglePiggy/AppSupport.swift macos/Source
   - `GooglePiggy-macos-arm64`：Apple Silicon（M1/M2/M3/M4/M5 等）；
   - `GooglePiggy-macos-x64`：Intel Mac。
 
-下载：[macOS v0.5.7 通用安装包](https://github.com/Myf-ricey/GooglePiggy_DesktopPet/releases/tag/v0.5.7-macos)。
+下载 [macOS v0.5.8 通用安装包](https://github.com/Myf-ricey/GooglePiggy_DesktopPet/releases/tag/v0.5.8-macos)。
 
 ## 推荐安装
 
@@ -329,7 +335,7 @@ swiftc -framework AppKit macos/Sources/GooglePiggy/AppSupport.swift macos/Source
 /tmp/googlepiggy-appearance-tests
 ```
 
-点击任务栏中的任意任务都会打开对应的 Codex 对话，包括进行中、等待权限和已完成的任务。已完成任务的未读蓝点仍在 Codex 确认已读后消失。
+左键点击任务栏中的任意任务都会打开对应的 Codex 对话。Codex 确认已读后，完成结果的蓝点会消失，也可以右键蓝点或标题在桌宠里收起这条提醒。
 
 外观面板中的“预览对话框”和“预览任务栏”可分别勾选，在桌宠实际的对话框和任务栏位置持续显示示例，随桌宠移动、缩放并实时更新外观。取消勾选或关闭外观面板会收起预览，示例不影响真实任务或已读状态。
 

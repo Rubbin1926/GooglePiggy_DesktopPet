@@ -9,7 +9,7 @@ from datetime import datetime
 
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
-from PySide6.QtGui import QActionGroup, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QIcon, QImage, QPainter
+from PySide6.QtGui import QActionGroup, QColor, QContextMenuEvent, QCursor, QDesktopServices, QFont, QFontDatabase, QIcon, QImage, QPainter
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QDialog, QFormLayout,
                               QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
@@ -306,7 +306,7 @@ class PetWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setMouseTracking(True)
         self.animations = load_manifest(resource_root())
-        self.store = FamilyStore()
+        self.store = FamilyStore(directory/'dismissed-results.json')
         self.observer = CodexObserver(self.store, directory, enabled=not args.no_observe)
         if not args.no_observe:
             self.observer.enable_background()
@@ -335,6 +335,7 @@ class PetWindow(QWidget):
         self.dragging, self.mouse_down, self.drag_direction = False, False, -1
         self.drag_start = self.drag_anchor = None
         self.click_action = None
+        self.pressed_result = None
         self.child_positions = {}
         self.selector_visible, self.selector_scroll, self.last_hover = False, 0, 0
         self.focused_child = ''
@@ -718,6 +719,7 @@ class PetWindow(QWidget):
             elif self.now-self.last_hover >= .4:
                 self.selector_visible = False
         if old != self.selector_visible:
+            self.pressed_result = None
             self.dirty = True
 
     def paintEvent(self, event):
@@ -725,7 +727,20 @@ class PetWindow(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(0, 0, self.image)
 
+    def result_at(self, point):
+        if (not self.selector_visible or self.preview_task or self.preview_dialog or
+                self.permission or self.notice or self.mouse_down or self.hidden_edge or self.transition):
+            return None
+        for rect, actor, token in self.renderer.dismiss_rows:
+            if inside(point, rect):
+                return actor, token
+        return None
+
     def mousePressEvent(self, event):
+        self.pressed_result = None
+        if event.button() == Qt.MouseButton.RightButton:
+            self.pressed_result = self.result_at(self.local_point(event.position()))
+            return
         if event.button() != Qt.MouseButton.LeftButton or self.transition:
             return
         point = self.local_point(event.position())
@@ -751,6 +766,8 @@ class PetWindow(QWidget):
         self.drag_start, self.drag_anchor = event.globalPosition().toPoint(), QPoint(self.anchor)
 
     def mouseMoveEvent(self, event):
+        if self.pressed_result and self.pressed_result != self.result_at(self.local_point(event.position())):
+            self.pressed_result = None
         if not self.mouse_down:
             return
         delta = event.globalPosition().toPoint()-self.drag_start
@@ -770,6 +787,15 @@ class PetWindow(QWidget):
             self.place()
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton:
+            pressed, self.pressed_result = self.pressed_result, None
+            if pressed and pressed == self.result_at(self.local_point(event.position())):
+                try:
+                    if self.store.dismiss_result(*pressed):
+                        self.dirty = True
+                except OSError as error:
+                    QMessageBox.warning(self, 'GooglePiggy', '无法保存任务的已读状态。\n'+str(error))
+            return
         if event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.local_point(event.position())
@@ -804,6 +830,7 @@ class PetWindow(QWidget):
         if self.permission and inside(point, self.renderer.permission_rect):
             self.permission_page = max(0, self.permission_page+direction*3)
         elif self.selector_visible:
+            self.pressed_result = None
             self.selector_scroll = max(0, self.selector_scroll+direction)
         self.dirty = True
 
@@ -858,6 +885,10 @@ class PetWindow(QWidget):
             return False
 
     def contextMenuEvent(self, event):
+        if (event.reason() == QContextMenuEvent.Reason.Mouse and self.selector_visible and
+                inside(self.local_point(event.pos()), self.renderer.selector_rect)):
+            event.accept()
+            return
         self.menu(event.globalPos())
 
     def menu(self, position):

@@ -878,6 +878,52 @@ class QtTests(unittest.TestCase):
             self.assertIn(label+' · 同一个聊天', texts)
             self.assertEqual(w.store.nodes['A'].title, '同一个聊天')
 
+    def test_task_list_right_click_dismisses_one_result(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtGui import QContextMenuEvent
+        from PySide6.QtTest import QTest
+        w = self.window
+        for actor in ('A', 'B'):
+            self.dispatch('UserPromptSubmit', actor)
+            self.dispatch('Stop', actor)
+        w.store.select('B')
+        w.appearance.values['taskScale'] = 1.25
+        w.selector_visible = True
+        w.renderer.compose(w)
+
+        def point(rect):
+            x, y = w.renderer.offset
+            return QPoint(round((rect[0]+rect[2])/2+x), round((rect[1]+rect[3])/2+y))
+
+        dot_a, text_a = [point(rect) for rect, actor, _ in w.renderer.dismiss_rows if actor == 'A']
+        text_b = [point(rect) for rect, actor, _ in w.renderer.dismiss_rows if actor == 'B'][1]
+        rect_a = next(rect for rect, actor in w.renderer.rows if actor == 'A')
+        blank = point((rect_a[2]-6, rect_a[1], rect_a[2], rect_a[3]))
+        QTest.mouseClick(w, Qt.MouseButton.RightButton, pos=blank)
+        with patch.object(w, 'menu') as menu:
+            w.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, blank, w.mapToGlobal(blank)))
+        menu.assert_not_called()
+        QTest.mousePress(w, Qt.MouseButton.RightButton, pos=dot_a)
+        QTest.mouseRelease(w, Qt.MouseButton.RightButton, pos=text_b)
+        self.assertTrue(w.store.nodes['A'].unread)
+        self.assertTrue(w.store.nodes['B'].unread)
+
+        QTest.mousePress(w, Qt.MouseButton.RightButton, pos=dot_a)
+        self.assertTrue(w.store.nodes['A'].unread)
+        QTest.mouseRelease(w, Qt.MouseButton.RightButton, pos=text_a)
+        self.assertFalse(w.store.nodes['A'].unread)
+        self.assertTrue(w.store.nodes['B'].unread)
+        self.assertEqual(w.store.selected, 'B')
+        self.assertEqual([node.id for node in w.store.roots(w.wall)], ['B'])
+
+        reopened = FamilyStore(self.root/'dismissed-results.json')
+        finished = w.store.nodes['A']
+        reopened.ingest(finished.payload, finished.result_completed_at)
+        self.assertFalse(reopened.nodes['A'].unread)
+        for event, when in (('UserPromptSubmit', w.wall+1), ('Stop', w.wall+2)):
+            reopened.ingest(dict(session_id='A', turn_id='next', event=event), when)
+        self.assertTrue(reopened.nodes['A'].unread)
+
     def test_click_plays_flat_and_drag_moves_the_family(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

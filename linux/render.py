@@ -74,6 +74,7 @@ class Renderer:
         self.effects = {key: Image.open(resources/'effects'/(key+'.png')).convert('RGBA')
                         for key in ('sparkle', 'firework')}
         self.child_rects, self.rows, self.buttons, self.update_buttons = {}, [], {}, {}
+        self.dismiss_rows = []
         self.selector_rect = self.permission_rect = self.update_rect = None
         self.pet_bounds = (334, 436, 486, 570)
         self.offset = (0, 0)
@@ -113,9 +114,14 @@ class Renderer:
         canvas.alpha_composite(surface(self.selector_rect, pet.appearance.taskColor, pet.appearance.taskOpacity))
         draw = ImageDraw.Draw(canvas)
         self.rows = []
+        self.dismiss_rows = []
         ink = pet.appearance.color('taskTextColor', '#4a3b40')
         if not roots:
             draw.text((left+18, top+12), '当前好像没有任务唔～', font=font(15), fill=ink)
+        face = font(15)
+        ascent, descent = face.getmetrics()
+        ink_band = draw.textbbox((0, 0), 'Ag中文', font=face, anchor='ls')
+        dot_offset = round((ink_band[1]+ink_band[3])/2-4)
         for i, node in enumerate(roots):
             rect = left+6, top+6+i*34, left+width-6, top+40+i*34
             selected = bool(node.id and node.id == pet.store.selected) or preview and i == 0
@@ -123,9 +129,12 @@ class Renderer:
             if len(roots) > 1 and selected:
                 draw.rounded_rectangle((left+8, rect[1]+10, left+10, rect[1]+24), 1,
                                        fill=pet.appearance.color('taskTextColor', '#b9798b'))
+            baseline = round((rect[1]+rect[3]+ascent-descent)/2)
+            dot_y = baseline+dot_offset
+            dot = (left+12, dot_y, left+20, dot_y+8)
             if node.unread:
-                draw.ellipse((left+12, rect[1]+13, left+19, rect[1]+20), fill=(47, 137, 229, 255))
-            title = node.title
+                draw.ellipse((dot[0], dot[1], dot[2]-1, dot[3]-1), fill=(47, 137, 229, 255))
+            title = ' '.join(node.title.split())
             if not preview:
                 status = '等待审批' if node.id in pet.permission_actors else {
                     'thinking': '思考中', 'working': '执行中', 'compacting': '整理上下文',
@@ -136,10 +145,15 @@ class Renderer:
                     status = '子任务运行中'
                 title = status+' · '+title
             while title and draw.textlength(title, font=face) > width-48:
-                title = title[:-2]+'…'
-            draw.text((left+28, rect[1]+7), title, font=face, fill=ink)
+                title = title[:-2].rstrip()+'…'
+            origin = (left+28, baseline)
+            draw.text(origin, title, font=face, anchor='ls', fill=ink)
             if not preview:
                 self.rows.append((rect, node.id))
+                token = pet.store.result_token(node)
+                if node.unread and token is not None:
+                    text_rect = draw.textbbox(origin, title, font=face, anchor='ls')
+                    self.dismiss_rows.extend((target, node.id, token) for target in (dot, text_rect))
 
     def permission(self, pet, canvas, preview):
         request = {'summary': '这是外观预览。你可以调整对话框大小、颜色、距离与不透明度。'} if preview else pet.permission
@@ -230,12 +244,13 @@ class Renderer:
         if pet.notice and not pet.permission:
             pet.notice.draw_decoration(canvas)
         layers = [(canvas, pet_t)]
-        self.selector_rect, self.rows = None, []
+        self.selector_rect, self.rows, self.dismiss_rows = None, [], []
         if pet.selector_visible or pet.preview_task:
             layer = Image.new('RGBA', (640, 640))
             self.selector(pet, layer, pet.preview_task)
             self.selector_rect = task_t.rect(self.selector_rect)
             self.rows = [(task_t.rect(rect), actor) for rect, actor in self.rows]
+            self.dismiss_rows = [(task_t.rect(rect), actor, token) for rect, actor, token in self.dismiss_rows]
             layers.append((layer, task_t))
         self.permission_rect, self.buttons = None, {}
         self.update_rect, self.update_buttons = None, {}
