@@ -69,5 +69,5 @@ Windows 平台补丁版本 `v0.5.10-windows`，构建 `20261112.1-event-discover
 # 本 Fork 的 Linux 发布
 
 Linux 使用独立的 `v版本-linux` 标签与 `GooglePiggy-版本-linux-x86_64.tar.gz` 包，更新源为本 Fork。
-当前 `v0.5.9-linux` 为预发布，支持 Ubuntu 22.04 / 24.04 LTS Desktop 的 GNOME Xorg 会话。手动检查更新涵盖预发布，并核对同版本的安装包。
+当前 `v0.6.0-linux` 为预发布，支持 Ubuntu 22.04 / 24.04 LTS Desktop 的 GNOME Xorg 会话，包含默认关闭的实验性物理属性。手动检查更新涵盖预发布，并核对同版本的安装包。
 Windows / macOS 的既有发布工作流已排除 Linux 标签。

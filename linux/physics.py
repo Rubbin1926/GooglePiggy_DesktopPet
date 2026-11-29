@@ -162,6 +162,7 @@ class RigidBody:
         self.velocity, self.angle, self.angular_velocity = 0j, 0., 0.
         self.grab = self.hop = self.impact = None
         self.resting_time = 0.
+        self.is_standing_upright = False
         self.touching_walls = set()
         self.accumulator = 0.
 
@@ -179,21 +180,31 @@ class RigidBody:
 
     def wake(self):
         self.resting_time = 0
+        self.is_standing_upright = False
 
     def grip(self, point):
         self.grab = (point-self.center)*rotation(-self.angle)
         self.hop = self.impact = None
         self.velocity, self.angular_velocity = 0j, 0
-        self.wake()
+        if not self.asleep:
+            self.wake()
 
     def release(self, speed):
         if self.grab is not None:
-            arm = self.grab*rotation(self.angle)
-            self.drive_point(arm, speed, 0)
+            if not self.asleep or speed:
+                arm = self.grab*rotation(self.angle)
+                self.drive_point(arm, speed, 0)
+                self.wake()
             self.grab = None
-            self.wake()
 
-    def change_shape(self, shape):
+    def stand_on_floor(self, arena):
+        left, _, right, bottom = arena
+        x_min = left-min(v.real for v in self.shape.vertices)*self.scale
+        x_max = right-max(v.real for v in self.shape.vertices)*self.scale
+        floor = bottom-max(v.imag for v in self.shape.vertices)*self.scale
+        self.center = complex(max(x_min, min(x_max, self.center.real)), floor)
+
+    def change_shape(self, shape, arena):
         if shape is self.shape:
             return
         shift = (shape.pivot-self.shape.pivot)*self.scale
@@ -201,7 +212,10 @@ class RigidBody:
         if self.grab is not None:
             self.grab -= shift
         self.shape = shape
-        self.wake()
+        if self.is_standing_upright:
+            self.stand_on_floor(arena)
+        else:
+            self.wake()
 
     def start_hop(self, arena, gravity):
         angle = math.remainder(self.angle, math.tau)
@@ -233,6 +247,7 @@ class RigidBody:
         if descent >= 0 and y >= floor:
             self.velocity, self.angle, self.angular_velocity = 0j, 0, 0
             self.resting_time, self.hop = .35, None
+            self.is_standing_upright = True
 
     def advance(self, elapsed, arena, settings, target=None, target_speed=0j):
         self.accumulator += min(.05, max(0, elapsed))

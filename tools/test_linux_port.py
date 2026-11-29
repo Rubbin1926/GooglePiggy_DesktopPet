@@ -650,6 +650,44 @@ class QtTests(unittest.TestCase):
         self.window.dirty = True
         self.window.tick()
 
+    def test_physics_motion_keeps_snack_sleep_and_waking_animations(self):
+        from linux.physics import PhysicsSettings
+        w = self.window
+        w.set_physics(PhysicsSettings(enabled=True))
+        w.advance_physics()
+        w.physics_body.velocity = 70+30j
+        w.leisure.snack_chance = 100
+        w.leisure.reset(w.now, interval=0)
+        w.resolve_visual()
+        self.assertEqual((w.leisure.phase, w.position[0]), ('snacking', 'snack'))
+        w.now += w.animations['snack'].total_duration/1000+.1
+        w.resolve_visual()
+        self.assertEqual((w.leisure.phase, w.position[0]), ('entering', 'sleep_entry'))
+        w.now += w.animations['sleep_entry'].total_duration/1000+.1
+        w.resolve_visual()
+        self.assertEqual((w.leisure.phase, w.position[0]), ('sleeping', 'sleep_body'))
+        w.leisure.click(w.now, wake=True)
+        w.resolve_visual()
+        self.assertEqual((w.leisure.phase, w.position[0]), ('waking', 'left'))
+        w.now += 2*w.animations['left'].total_duration/1000+.1
+        w.resolve_visual()
+        self.assertEqual((w.leisure.phase, w.position[0]), ('awake', 'idle'))
+
+    def test_physics_uses_standing_outline_until_sprite_lowers(self):
+        from linux.physics import PhysicsSettings
+        w = self.window
+        w.set_physics(PhysicsSettings(enabled=True))
+        for key, pose, threshold in (('flat', 'flat', 126), ('sleep_entry', 'lyingDown', 122)):
+            with self.subTest(key=key):
+                w.position = key, 0
+                w.advance_physics()
+                self.assertIs(w.physics_body.shape, w.physics_shapes['upright'])
+                frames = w.animations[key].frames
+                index = next(i for i in range(len(frames)) if frames[i].getbbox()[3]-frames[i].getbbox()[1] < threshold)
+                w.position = key, index
+                w.advance_physics()
+                self.assertIs(w.physics_body.shape, w.physics_shapes[pose])
+
     def test_manual_update_waits_for_preview_check_and_opens_release_page(self):
         w = self.window
         w.updater.manual = True

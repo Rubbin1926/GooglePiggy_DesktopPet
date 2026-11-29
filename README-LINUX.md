@@ -13,12 +13,12 @@
 
 ## 从 Releases 安装
 
-[下载 Linux 测试版](https://github.com/Rubbin1926/GooglePiggy_DesktopPet/releases/tag/v0.5.9-linux)，完整解压到固定目录：
+[下载 Linux 测试版](https://github.com/Rubbin1926/GooglePiggy_DesktopPet/releases/tag/v0.6.0-linux)，完整解压到固定目录：
 
 ```sh
 sha256sum -c SHA256SUMS.txt
 mkdir -p GooglePiggy
-tar -xzf GooglePiggy-0.5.9-linux-x86_64.tar.gz -C GooglePiggy
+tar -xzf GooglePiggy-0.6.0-linux-x86_64.tar.gz -C GooglePiggy
 cd GooglePiggy
 ./setup-linux.sh
 ./start-linux.sh
@@ -122,7 +122,7 @@ GNOME Dock 识别使用 Ubuntu Desktop 自带的 `gsettings`；精简桌面若�
 
 未读蓝点与文字对齐，长名称用省略号显示。左键点击任务可打开聊天，右键点未读蓝点或该行文字可收起本轮提醒。已读状态保存在桌宠本机，同一聊天完成下一轮后会再次提醒。仍在运行或等待审批的子任务会继续显示。
 
-开发分支的右键菜单提供默认关闭的「物理属性（实验性）」，勾选并保存后可在同一处调节参数。快速拖动松手可甩出小猪，小猪会在当前屏幕的可用工作区边界压缩反弹，停稳后双击身体可轻跳摆正。慢拖到屏幕边缘再松手仍可贴边隐藏。
+「物理属性（实验性）」默认关闭，可在右键菜单启用并调节参数。快速拖动松手可甩出小猪，小猪会在当前屏幕的可用工作区边界压缩反弹，停稳后双击身体可轻跳摆正。摆正后换姿势时保持贴地，空闲时可正常偷吃、入睡和唤醒。慢拖到屏幕边缘再松手仍可贴边隐藏。
 
 ### 功能状态一览
 

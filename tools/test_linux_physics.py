@@ -10,7 +10,8 @@ from linux.physics import PhysicsSettings, PointerMotion, RigidBody, STEP, dot, 
 class PhysicsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.shape = load_shapes(Path(__file__).resolve().parents[1]/'assets/macos-resources')['upright']
+        cls.shapes = load_shapes(Path(__file__).resolve().parents[1]/'assets/macos-resources')
+        cls.shape = cls.shapes['upright']
 
     def test_saved_settings_default_off_and_bound_parameters(self):
         with TemporaryDirectory() as temp:
@@ -69,3 +70,31 @@ class PhysicsTests(unittest.TestCase):
         body.grip(body.center)
         self.assertIsNone(body.hop)
         self.assertEqual(body.grab, 0j)
+
+    def test_tap_and_pose_changes_keep_the_corrected_body_on_the_floor(self):
+        settings = PhysicsSettings()
+        arena = (0, 30, 900, 632)
+        body = RigidBody(430+552j, self.shape, 1)
+        body.angle = .62
+        body.start_hop(arena, settings.gravity)
+        for _ in range(400):
+            if body.hop is None:
+                break
+            body.step(arena, settings)
+        self.assertIsNone(body.hop)
+
+        body.grip(body.center)
+        body.release(0j)
+        self.assertTrue(body.asleep)
+        for pose in ('flat', 'upright', 'lyingDown', 'asleep', 'crouched', 'upright'):
+            with self.subTest(pose=pose):
+                body.change_shape(self.shapes[pose], arena)
+                body.advance(.4, arena, settings)
+                self.assertTrue(body.asleep)
+                self.assertEqual((body.angle, body.velocity), (0, 0j))
+                self.assertAlmostEqual(body.center.imag+max(v.imag for v in body.shape.vertices), arena[3])
+
+        body.grip(body.center)
+        body.release(900+0j)
+        self.assertFalse(body.asleep)
+        self.assertGreater(body.velocity.real, 800)

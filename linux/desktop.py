@@ -542,24 +542,34 @@ class PetWindow(QWidget):
         if not self.dragging and (self.permission or self.notice or self.menu_open or self.appearance_dialog or
                                   self.habits_dialog or self.physics_dialog):
             return
-        pose = {'left': 'crouched', 'flat': 'flat', 'sleep_entry': 'lyingDown', 'sleep_body': 'asleep'}.get(
-            self.position[0], 'upright')
+        body = self.physics_body
+        key, index = self.position
+        pose = {'left': 'crouched', 'flat': 'flat', 'sleep_entry': 'lyingDown', 'sleep_body': 'asleep'}.get(key, 'upright')
+        if key in {'flat', 'sleep_entry'}:
+            bounds = self.animations[key].frames[index].getbbox()
+            threshold = 122
+            if key == 'flat':
+                threshold = 130 if body and body.shape is self.physics_shapes.get('flat') else 126
+            if bounds is None or bounds[3]-bounds[1] >= threshold:
+                pose = 'upright'
         shape = self.physics_shapes.get(pose) or self.physics_shapes.get('upright')
         if shape is None:
             return
         scale = self.appearance.petScale
-        body = self.physics_body
         if body is None or body.scale != scale:
             offset = (shape.pivot-ART_ANCHOR)*scale
             body = self.physics_body = RigidBody(complex(self.anchor.x(), self.anchor.y())+offset, shape, scale)
-        elif body.hop is None:
-            body.change_shape(shape)
 
         target = self.physics_motion.samples[-1][1] if self.physics_motion is not None else None
         arena = self.physics_work_area(body.center if target is None else target)
         if arena != self.physics_bounds:
             self.physics_bounds = arena
-            body.wake()
+            if body.is_standing_upright:
+                body.stand_on_floor(arena)
+            else:
+                body.wake()
+        if body.hop is None:
+            body.change_shape(shape, arena)
         was_asleep = body.asleep
         speed = self.physics_motion.velocity(self.now) if self.physics_motion is not None else 0j
         body.advance(elapsed, arena, self.physics_settings, target, speed)
@@ -704,7 +714,7 @@ class PetWindow(QWidget):
             return '任务进行中'
         if selected and self.store.visual(selected, self.wall) == 'jump' and self.clock.position(selected.id, self.now):
             return '完成庆祝中'
-        if self.transient or self.dragging or self.transition or self.physics_body and not self.physics_body.can_hop:
+        if self.transient or self.dragging or self.transition:
             return '动画播放中'
         if self.habits_dialog is not None or self.appearance_dialog is not None or self.physics_dialog is not None:
             return '正在调整设置'
@@ -968,6 +978,8 @@ class PetWindow(QWidget):
             self.dragging = True
             self.visual_epoch = self.now
             self.dirty = True
+            if self.physics_motion is not None and self.physics_body:
+                self.physics_body.wake()
             if self.leisure.phase == 'sleeping':
                 self.leisure.wake(self.now)
             else:
