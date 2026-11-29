@@ -5,6 +5,7 @@ import queue
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from datetime import datetime
 
 from PIL import Image, ImageDraw
@@ -25,6 +26,7 @@ from linux.dock import DockSettings
 from linux.geometry import Screen, fit_delta, inside, intersection, tail_rects, tail_safe_screen, touched_edge, translate, union
 from linux.integration import autostart_enabled, repair_registered_icons, set_autostart
 from linux.paths import HABIT_DEFAULTS, HABIT_LIMITS, app_root, approval_mode, font_file, habits_settings, pid_alive, read_json, resource_root, state_dir, utc_now
+from linux.physics import ART_ANCHOR, CONTROLS, HIDE_SPEED, PhysicsSettings, PointerMotion, RigidBody, load_shapes
 from linux.render import Renderer, resize
 from linux.update import Updater
 from linux.x11 import InputShape
@@ -296,6 +298,83 @@ class HabitsDialog(QDialog):
         self.pet.dirty = True
 
 
+class PhysicsDialog(QDialog):
+    def __init__(self, pet):
+        super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
+        self.pet = pet
+        self.setWindowTitle('猪猪桌宠 · 物理属性（实验性）')
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.finished.connect(self.closed)
+        layout = QVBoxLayout(self)
+        self.enabled = QCheckBox('开启物理属性')
+        self.enabled.setChecked(pet.physics_settings.enabled)
+        layout.addWidget(self.enabled)
+        self.controls = {}
+        form = QFormLayout()
+        layout.addLayout(form)
+        for key, name, maximum, decimals, suffix in CONTROLS:
+            factor = 10**decimals
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setAccessibleName(name)
+            slider.setRange(0, round(maximum*factor))
+            slider.setValue(round(getattr(pet.physics_settings, key)*factor))
+            value = QLabel()
+            value.setMinimumWidth(105)
+            row = QHBoxLayout()
+            row.addWidget(slider, 1)
+            row.addWidget(value)
+            form.addRow(name, row)
+            self.controls[key] = slider, value, factor, decimals, suffix
+            slider.valueChanged.connect(self.refresh)
+        self.enabled.toggled.connect(self.refresh)
+        reset = QPushButton('恢复默认参数')
+        reset.setAutoDefault(False)
+        reset.clicked.connect(self.reset)
+        layout.addWidget(reset)
+        hint = QLabel('快速拖动并松手可以甩出猪猪。慢拖贴边可藏尾，停稳后双击身体可轻跳摆正。')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.status = QLabel('调整后请点击“保存”。')
+        layout.addWidget(self.status)
+        save = QPushButton('保存')
+        save.setDefault(True)
+        save.clicked.connect(self.save)
+        layout.addWidget(save)
+        close = QPushButton('关闭')
+        close.setAutoDefault(False)
+        close.clicked.connect(self.close)
+        layout.addWidget(close)
+        self.setMinimumWidth(440)
+        self.refresh()
+
+    def refresh(self):
+        for slider, value, factor, decimals, suffix in self.controls.values():
+            slider.setEnabled(self.enabled.isChecked())
+            value.setText(f'{slider.value()/factor:.{decimals}f}{suffix}')
+        self.status.setText('调整后请点击“保存”。')
+        self.status.setStyleSheet('')
+
+    def reset(self):
+        defaults = PhysicsSettings()
+        for key, (slider, _, factor, _, _) in self.controls.items():
+            slider.setValue(round(getattr(defaults, key)*factor))
+
+    def save(self):
+        values = {key: slider.value()/factor for key, (slider, _, factor, _, _) in self.controls.items()}
+        try:
+            self.pet.set_physics(PhysicsSettings(enabled=self.enabled.isChecked(), **values))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, '物理属性', str(error))
+            return
+        self.status.setText('已保存并生效。')
+        self.status.setStyleSheet('color:#34734a')
+
+    def closed(self):
+        self.pet.physics_dialog = None
+        self.pet.leisure.wake(self.pet.now)
+        self.pet.dirty = True
+
+
 class PetWindow(QWidget):
     def __init__(self, args, directory):
         super().__init__(None, FLAGS)
@@ -312,6 +391,11 @@ class PetWindow(QWidget):
             self.observer.enable_background()
         self.clock = AnimationClock(self.animations)
         self.now, self.wall = time.monotonic(), time.time()
+        self.physics_settings = PhysicsSettings.load(directory/'physics.json')
+        self.physics_shapes = load_shapes(resource_root())
+        self.physics_body = self.physics_motion = self.physics_bounds = None
+        self.physics_time = self.now
+        self.can_upright_hop = False
         self.habits = habits_settings(directory)
         self.leisure = Leisure(self.now, delays=(self.habits['idleSleepSeconds'], self.habits['wakeAwakeSeconds']),
                                snack_chance=self.habits['snackChancePercent'])
@@ -345,6 +429,7 @@ class PetWindow(QWidget):
         self.preview_dialog = self.preview_task = False
         self.appearance_dialog = None
         self.habits_dialog = None
+        self.physics_dialog = None
         self.menu_open = False
         self.notice, self.update_package = None, None
         self.updater = Updater(VERSION, directory/'updates')
@@ -357,6 +442,9 @@ class PetWindow(QWidget):
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
         self.save_timer.timeout.connect(self.save_settings)
+        self.physics_click = QTimer(self)
+        self.physics_click.setSingleShot(True)
+        self.physics_click.timeout.connect(self.body_click)
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setInterval(20)
@@ -412,6 +500,73 @@ class PetWindow(QWidget):
         self.habits_dialog.show()
         self.habits_dialog.raise_()
         self.habits_dialog.activateWindow()
+
+    def show_physics(self):
+        self.leisure.wake(self.now)
+        self.physics_click.stop()
+        if self.physics_dialog is None:
+            self.physics_dialog = PhysicsDialog(self)
+        self.physics_dialog.show()
+        self.physics_dialog.raise_()
+        self.physics_dialog.activateWindow()
+
+    def set_physics(self, settings):
+        if settings.enabled and 'upright' not in self.physics_shapes:
+            raise ValueError('物理碰撞资源缺失。')
+        atomic_json(self.directory/'physics.json', asdict(settings))
+        if settings.enabled != self.physics_settings.enabled:
+            self.physics_body = self.physics_motion = self.physics_bounds = None
+            self.physics_click.stop()
+            self.fit_next_frame = True
+        elif self.physics_body:
+            self.physics_body.wake()
+        self.physics_settings = settings
+        self.dirty = True
+
+    def physics_work_area(self, point):
+        coordinates = point.real, point.imag
+        for screen in self.screen_layout:
+            if inside(coordinates, screen.frame):
+                return screen.work
+        def distance(screen):
+            left, top, right, bottom = screen.frame
+            return max(left-point.real, point.real-right, 0)**2 + max(top-point.imag, point.imag-bottom, 0)**2
+        return min(self.screen_layout, key=distance).work
+
+    def advance_physics(self):
+        elapsed, self.physics_time = self.now-self.physics_time, self.now
+        if not self.physics_settings.enabled or self.hidden_edge or self.transition:
+            return
+        if self.mouse_down and not self.dragging:
+            return
+        if not self.dragging and (self.permission or self.notice or self.menu_open or self.appearance_dialog or
+                                  self.habits_dialog or self.physics_dialog):
+            return
+        pose = {'left': 'crouched', 'flat': 'flat', 'sleep_entry': 'lyingDown', 'sleep_body': 'asleep'}.get(
+            self.position[0], 'upright')
+        shape = self.physics_shapes.get(pose) or self.physics_shapes.get('upright')
+        if shape is None:
+            return
+        scale = self.appearance.petScale
+        body = self.physics_body
+        if body is None or body.scale != scale:
+            offset = (shape.pivot-ART_ANCHOR)*scale
+            body = self.physics_body = RigidBody(complex(self.anchor.x(), self.anchor.y())+offset, shape, scale)
+        elif body.hop is None:
+            body.change_shape(shape)
+
+        target = self.physics_motion.samples[-1][1] if self.physics_motion is not None else None
+        arena = self.physics_work_area(body.center if target is None else target)
+        if arena != self.physics_bounds:
+            self.physics_bounds = arena
+            body.wake()
+        was_asleep = body.asleep
+        speed = self.physics_motion.velocity(self.now) if self.physics_motion is not None else 0j
+        body.advance(elapsed, arena, self.physics_settings, target, speed)
+        anchor = body.center-body.anchor_offset
+        self.anchor = QPoint(round(anchor.real), round(anchor.imag))
+        if body.asleep and not was_asleep:
+            self.save_timer.start(250)
 
     def set_habits(self, changes):
         values = read_json(self.directory/'settings.json')
@@ -549,9 +704,9 @@ class PetWindow(QWidget):
             return '任务进行中'
         if selected and self.store.visual(selected, self.wall) == 'jump' and self.clock.position(selected.id, self.now):
             return '完成庆祝中'
-        if self.transient or self.dragging or self.transition:
+        if self.transient or self.dragging or self.transition or self.physics_body and not self.physics_body.can_hop:
             return '动画播放中'
-        if self.habits_dialog is not None or self.appearance_dialog is not None:
+        if self.habits_dialog is not None or self.appearance_dialog is not None or self.physics_dialog is not None:
             return '正在调整设置'
         return ''
 
@@ -588,10 +743,13 @@ class PetWindow(QWidget):
         self.poll_updates()
         self.advance_transition()
         self.resolve_visual()
+        self.advance_physics()
         self.update_hover()
         children = tuple((n.id, self.clock.position(n.id, self.now)) for n in self.store.children(self.store.selected, self.wall)[:3])
         decoration = int(self.now*25) if self.position[0] in {'jump', 'sleep_body'} or self.notice and self.notice.release else 0
-        signature = self.position, children, self.drag_direction, decoration
+        body = self.physics_body
+        pose = (body.shape.pivot, body.angle, body.impact.compression if body.impact else 0) if body else None
+        signature = self.position, children, self.drag_direction, decoration, pose
         if not self.hidden and (self.dirty or signature != self.last_signature):
             self.last_signature, self.dirty = signature, False
             image = self.renderer.compose(self)
@@ -632,14 +790,20 @@ class PetWindow(QWidget):
         screen = max(self.screens(), key=lambda s: intersection(rect, s.work))
         dx, dy = fit_delta(rect, screen.work)
         self.anchor += QPoint(round(dx), round(dy))
+        if self.physics_body:
+            offset = complex(round(dx), round(dy))
+            self.physics_body.center += offset
+            if self.physics_body.hop:
+                self.physics_body.hop.launch += offset
 
-    def hide_at_edge(self):
-        rect = self.visible_global()
+    def hide_at_edge(self, rect=None):
+        rect = rect if rect is not None else self.visible_global()
         screens = self.screens()
         screen = max(screens, key=lambda s: intersection(rect, s.frame))
         edge = touched_edge(rect, screen, screens)
         if not edge:
             return False
+        self.physics_body = self.physics_motion = None
         self.home_anchor = QPoint(self.anchor)
         self.hidden_edge, self.hidden_screen = edge, screen
         self.hidden_since = self.wall
@@ -705,7 +869,8 @@ class PetWindow(QWidget):
         old = self.selector_visible
         if self.preview_task:
             self.selector_visible = True
-        elif self.permission or self.notice or self.hidden_edge or self.dragging:
+        elif (self.permission or self.notice or self.hidden_edge or self.dragging or
+              self.physics_body and not self.physics_body.can_hop):
             self.selector_visible = False
         else:
             point = self.local_point(self.mapFromGlobal(QCursor.pos()))
@@ -743,6 +908,7 @@ class PetWindow(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton or self.transition:
             return
+        self.physics_click.stop()
         point = self.local_point(event.position())
         self.click_action = None
         for action, rect in self.renderer.buttons.items():
@@ -764,6 +930,30 @@ class PetWindow(QWidget):
             return
         self.mouse_down = True
         self.drag_start, self.drag_anchor = event.globalPosition().toPoint(), QPoint(self.anchor)
+        if self.physics_body:
+            self.can_upright_hop = self.physics_body.can_hop
+            cursor = complex(event.globalPosition().x(), event.globalPosition().y())
+            self.physics_body.grip(cursor)
+            self.physics_motion = PointerMotion(cursor, time.monotonic())
+
+    def mouseDoubleClickEvent(self, event):
+        point = self.local_point(event.position())
+        body = self.physics_body
+        if (body and (self.can_upright_hop or body.asleep) and event.button() == Qt.MouseButton.LeftButton
+                and body.hop is None and not self.dragging and not self.transition
+                and not any(inside(point, rect) for rect in (
+                    self.renderer.selector_rect, self.renderer.permission_rect, self.renderer.update_rect))
+                and inside(point, self.renderer.pet_bounds)):
+            self.physics_click.stop()
+            self.mouse_down = False
+            self.physics_motion = None
+            self.can_upright_hop = False
+            self.transient = None
+            self.leisure.wake(self.now)
+            body.start_hop(self.physics_work_area(body.center), self.physics_settings.gravity)
+            self.dirty = True
+            return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.pressed_result and self.pressed_result != self.result_at(self.local_point(event.position())):
@@ -771,6 +961,9 @@ class PetWindow(QWidget):
         if not self.mouse_down:
             return
         delta = event.globalPosition().toPoint()-self.drag_start
+        if self.physics_motion is not None:
+            cursor = complex(event.globalPosition().x(), event.globalPosition().y())
+            self.physics_motion.record(cursor, time.monotonic())
         if not self.dragging and delta.manhattanLength() > 5:
             self.dragging = True
             self.visual_epoch = self.now
@@ -783,8 +976,9 @@ class PetWindow(QWidget):
             proposed = self.drag_anchor+delta
             if abs(proposed.x()-self.anchor.x()) >= 2:
                 self.drag_direction = 1 if proposed.x() > self.anchor.x() else -1
-            self.anchor = proposed
-            self.place()
+            if self.physics_motion is None:
+                self.anchor = proposed
+                self.place()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.RightButton:
@@ -812,6 +1006,31 @@ class PetWindow(QWidget):
         if not self.mouse_down:
             return
         self.mouse_down = False
+        motion, self.physics_motion = self.physics_motion, None
+        if motion is not None and self.physics_body:
+            cursor = event.globalPosition()
+            timestamp = time.monotonic()
+            motion.record(complex(cursor.x(), cursor.y()), timestamp)
+            speed = motion.velocity(timestamp) if self.dragging else 0j
+            self.physics_body.release(speed)
+            if self.dragging:
+                self.dragging = False
+                self.transient = None
+                if abs(speed) < HIDE_SPEED:
+                    # Keep the original edge gesture even where a panel reserves work space.
+                    previous = QPoint(self.anchor)
+                    self.anchor = self.drag_anchor+cursor.toPoint()-self.drag_start
+                    rect = translate(self.renderer.base_pet_bounds, self.anchor.x()-410, self.anchor.y()-570)
+                    if self.hide_at_edge(rect):
+                        return
+                    self.anchor = previous
+                self.leisure.wake(self.now)
+            elif self.can_upright_hop:
+                self.physics_click.start(QApplication.doubleClickInterval())
+            else:
+                self.body_click()
+            self.dirty = True
+            return
         if self.dragging:
             self.dragging = False
             self.transient = None
@@ -819,7 +1038,12 @@ class PetWindow(QWidget):
                 self.leisure.wake(self.now)
                 self.fit_next_frame = True
                 self.save_timer.start(250)
-        elif not self.leisure.click(self.now) and not self.store.pending_work() and not self.permission:
+        else:
+            self.body_click()
+        self.dirty = True
+
+    def body_click(self):
+        if not self.leisure.click(self.now) and not self.store.pending_work() and not self.permission:
             self.leisure.wake(self.now)
             self.transient, self.visual_epoch = ('flat', True), self.now
         self.dirty = True
@@ -892,6 +1116,7 @@ class PetWindow(QWidget):
         self.menu(event.globalPos())
 
     def menu(self, position):
+        self.physics_click.stop()
         menu = QMenu()
         responsive = menu.addAction('状态互动（Codex）')
         resting = self.leisure.phase in {'entering', 'sleeping'}
@@ -907,6 +1132,7 @@ class PetWindow(QWidget):
         rest.setToolTip('空闲时立即入睡；新任务到来会自动唤醒。')
         appearance = menu.addAction('外观…')
         habits = menu.addAction('小猪习性…')
+        physics = menu.addAction('物理属性（实验性）…')
         approvals = menu.addMenu('审批方式')
         approval_group = QActionGroup(menu)
         approval_group.setExclusive(True)
@@ -942,6 +1168,8 @@ class PetWindow(QWidget):
                 self.show_appearance()
             elif chosen == habits:
                 self.show_habits()
+            elif chosen == physics:
+                self.show_physics()
             elif chosen in approval_choices:
                 self.set_approval_mode(approval_choices[chosen])
             elif chosen == autostart:
@@ -1044,6 +1272,7 @@ class PetWindow(QWidget):
                  'appearance': self.appearance.values, 'appearance_preview': {'dialog': self.preview_dialog, 'task': self.preview_task},
                  'permission_request_id': self.permission['request_id'] if self.permission else '', 'frames_rendered': self.frames_rendered,
                  'approval_mode': self.approval_mode,
+                 'physics_enabled': self.physics_settings.enabled,
                  'habits': self.habits, 'sleep_blocked_by_work': self.leisure.busy,
                  'update_phase': self.notice.phase if self.notice else None, 'unread_sync': self.observer.unread_supported}
         atomic_json(self.directory/'pig-heartbeat.json', value)
@@ -1061,6 +1290,8 @@ class PetWindow(QWidget):
             self.appearance_dialog.close()
         if self.habits_dialog:
             self.habits_dialog.close()
+        if self.physics_dialog:
+            self.physics_dialog.close()
         self.tail.close()
         self.input_shape.close()
         self.close()

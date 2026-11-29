@@ -1,5 +1,6 @@
 """Pillow presentation matching the upstream 640-point artwork and UI layout."""
 import math
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +38,57 @@ def wrap(draw, text, face, width, limit=10000):
 
 def resize(image, size):
     return image.convert('RGBa').resize(size, Image.Resampling.BILINEAR).convert('RGBA')
+
+
+@dataclass(frozen=True)
+class PhysicsTransform:
+    """Map sprite pixels to Qt logical coordinates, including wall compression."""
+
+    a: float
+    b: float
+    c: float
+    d: float
+    x: float
+    y: float
+
+    @classmethod
+    def from_body(cls, base, body):
+        pivot = body.shape.pivot
+        x, y = pivot.real*base.scale+base.dx, pivot.imag*base.scale+base.dy
+        scale_x = scale_y = 1
+        if body.impact:
+            amount = body.impact.compression
+            if body.impact.normal.real:
+                scale_x, scale_y = 1-amount, 1+.35*amount
+            else:
+                scale_x, scale_y = 1+.35*amount, 1-amount
+            # Squash around the point of contact so the sprite stays against the wall.
+            x += body.impact.arm.real*(1-scale_x)
+            y += body.impact.arm.imag*(1-scale_y)
+        cosine, sine = math.cos(body.angle)*base.scale, math.sin(body.angle)*base.scale
+        a, b, c, d = scale_x*cosine, -scale_x*sine, scale_y*sine, scale_y*cosine
+        return cls(a, b, c, d, x-a*pivot.real-b*pivot.imag, y-c*pivot.real-d*pivot.imag)
+
+    def rect(self, rect):
+        corners = [(self.a*x+self.b*y+self.x, self.c*x+self.d*y+self.y)
+                   for x in (rect[0], rect[2]) for y in (rect[1], rect[3])]
+        x, y = zip(*corners)
+        return math.floor(min(x)), math.floor(min(y)), math.ceil(max(x)), math.ceil(max(y))
+
+    def paste(self, canvas, layer, offset):
+        bounds = layer.getbbox()
+        if not bounds:
+            return
+        left, top, right, bottom = self.rect(bounds)
+        determinant = self.a*self.d-self.b*self.c
+        x, y = left-self.x, top-self.y
+        inverse = (
+            self.d/determinant, -self.b/determinant, (self.d*x-self.b*y)/determinant-bounds[0],
+            -self.c/determinant, self.a/determinant, (-self.c*x+self.a*y)/determinant-bounds[1],
+        )
+        sprite = layer.crop(bounds).convert('RGBa').transform(
+            (right-left, bottom-top), Image.Transform.AFFINE, inverse, Image.Resampling.BILINEAR)
+        canvas.alpha_composite(sprite.convert('RGBA'), (left+offset[0], top+offset[1]))
 
 
 @lru_cache(maxsize=16)
@@ -77,6 +129,7 @@ class Renderer:
         self.dismiss_rows = []
         self.selector_rect = self.permission_rect = self.update_rect = None
         self.pet_bounds = (334, 436, 486, 570)
+        self.base_pet_bounds = self.pet_bounds
         self.offset = (0, 0)
 
     @lru_cache(maxsize=128)
@@ -239,7 +292,13 @@ class Renderer:
         if len(children) > 3:
             ImageDraw.Draw(canvas).text((540, 570), '+'+str(len(children)-3), font=font(16, True), fill=(96, 84, 88, 255))
         pet_t, dialog_t, task_t = transforms(pet.appearance)
-        self.pet_bounds = pet_t.rect(canvas.getbbox() or (334, 436, 486, 570))
+        bounds = canvas.getbbox() or (334, 436, 486, 570)
+        reserve = pet_t.rect((200, 200, 640, 640))
+        self.base_pet_bounds = pet_t.rect(bounds)
+        body = getattr(pet, 'physics_body', None)
+        if body and (body.angle or body.impact):
+            pet_t = PhysicsTransform.from_body(pet_t, body)
+        self.pet_bounds = pet_t.rect(bounds)
         self.child_rects = {actor: pet_t.rect(rect) for actor, rect in self.child_rects.items()}
         if pet.notice and not pet.permission:
             pet.notice.draw_decoration(canvas)
@@ -269,7 +328,7 @@ class Renderer:
             self.update_buttons = {action: dialog_t.rect(rect) for action, rect in pet.notice.buttons.items()}
             layers.append((layer, dialog_t))
         # Reserve a stable pet canvas; UI may extend it without moving the body anchor.
-        bounds = [pet_t.rect((200, 200, 640, 640))]
+        bounds = [reserve]
         bounds.extend(transform.rect(layer.getbbox()) for layer, transform in layers if layer.getbbox())
         extent = union(bounds)
         extent = tuple(math.floor((v-4)/4)*4 if i < 2 else math.ceil((v+4)/4)*4 for i, v in enumerate(extent))
